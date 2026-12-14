@@ -1,7 +1,7 @@
 # Pass Timer
 
-Android app (Kotlin + Jetpack Compose) with a start menu offering two tools:
-**Jonathan Timer** and **Game Roulette**. The system back button returns to the menu.
+Android app (Kotlin + Jetpack Compose) with a start menu offering three tools:
+**Jonathan Timer**, **Game Roulette** and **Chess Clock**. The system back button returns to the menu.
 
 ## Game Roulette
 - Type a game name and press **Add** (or the keyboard's Done). New games start checked.
@@ -10,6 +10,15 @@ Android app (Kotlin + Jetpack Compose) with a start menu offering two tools:
 - With at least 2 games checked, press **Spin** to open the wheel.
 - Tap the wheel: it spins clockwise while a marble rolls the other way along the rim,
   then bounces into a pocket. The pocket it lands in is the winner (shown below the wheel).
+
+## Chess Clock
+- Setup: time per player, seconds added after each move, 2–8 players with names.
+  The list order is the turn order (▲/▼ to move), the radio button picks who starts. Settings are saved.
+- Tap the big card to start; the player to move taps it when their move is done
+  (their increment is added, the next player's clock starts). Pause/Resume freezes the clock.
+- When a clock runs out the phone buzzes once; tap to pass on. Out-of-time players are skipped.
+  When only one player has time left, the game is over.
+- **Reset all** (with confirmation) puts every clock back to the start time.
 
 ## Jonathan Timer
 - **Set time** with the −/+ buttons (minutes, 10 s, 1 s). Default 00:30.

@@ -32,12 +32,13 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
-enum class Screen { MENU, TIMER, GAMES, ROULETTE }
+enum class Screen { MENU, TIMER, GAMES, ROULETTE, CHESS }
 
 class MainActivity : ComponentActivity() {
 
     private val timerVm: TimerViewModel by viewModels()
     private val gamesVm: GamesViewModel by viewModels()
+    private val chessVm: ChessClockViewModel by viewModels()
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -53,8 +54,10 @@ class MainActivity : ComponentActivity() {
                     Screen.MENU -> MenuScreen(
                         onTimer = { screen = Screen.TIMER },
                         onRoulette = { screen = Screen.GAMES },
+                        onChess = { screen = Screen.CHESS },
                     )
                     Screen.TIMER -> TimerRoute(timerVm)
+                    Screen.CHESS -> ChessClockRoute(chessVm)
                     Screen.GAMES -> GamesScreen(gamesVm, onConfirm = { screen = Screen.ROULETTE })
                     Screen.ROULETTE -> RouletteScreen(
                         games = gamesVm.selectedNames(),
@@ -67,7 +70,7 @@ class MainActivity : ComponentActivity() {
 }
 
 @Composable
-fun MenuScreen(onTimer: () -> Unit, onRoulette: () -> Unit) {
+fun MenuScreen(onTimer: () -> Unit, onRoulette: () -> Unit, onChess: () -> Unit) {
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -80,6 +83,8 @@ fun MenuScreen(onTimer: () -> Unit, onRoulette: () -> Unit) {
         MenuButton("Jonathan Timer", Color(0xFF14532D), onTimer)
         Spacer(Modifier.height(24.dp))
         MenuButton("Game Roulette", Color(0xFF7F1D1D), onRoulette)
+        Spacer(Modifier.height(24.dp))
+        MenuButton("Chess Clock", Color(0xFF1E3A8A), onChess)
     }
 }
 
