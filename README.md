@@ -1,11 +1,14 @@
-# Pass Timer
+# Stammtisch
 
 Android app (Kotlin + Jetpack Compose) with a start menu offering three tools:
 **Jonathan Timer**, **Game Roulette** and **Chess Clock**. The system back button returns to the menu.
 
 ## Game Roulette
 - Type a game name and press **Add** (or the keyboard's Done). New games start checked.
-- Tap a row or its checkbox to check/uncheck; ✕ deletes; Select all / none at the top.
+- The list is sorted alphabetically (Ä/Ö/Ü sort next to A/O/U).
+- The same field searches: while typing, the list only shows matching games (Select all / none then only affect those).
+- Tap a row or its checkbox to check/uncheck; press and hold a row to rename it; ✕ deletes (together with its history entries, after asking); Select all / none at the top.
+- Game names are limited to 40 characters, and each game can only be in the list once (ignoring upper/lower case).
 - The list is saved on the phone.
 - With at least 2 games checked, press **Spin** to open the wheel.
 - Tap the wheel: it spins clockwise while a marble rolls the other way along the rim,
@@ -23,6 +26,13 @@ Android app (Kotlin + Jetpack Compose) with a start menu offering three tools:
 - When a clock runs out the phone buzzes once; tap to pass on. Out-of-time players are skipped.
   When only one player has time left, the game is over.
 - **Reset all** (with confirmation) puts every clock back to the start time.
+
+## Score Sheet
+- One column per player in its own soft colour (tap the name to change colour, press and hold to rename, ✕ removes, **+ Player** adds up to 10).
+- Rows are numbered and scroll endlessly: a new empty row appears whenever the last one is used.
+- The header (names) and the Σ row (totals) always stay visible. Totals update while typing;
+  the leader gets a 👑. Anything that isn't a number (e.g. "x") is shown in red and ignored.
+- **New game** clears all scores but keeps the players. Everything is saved on the phone.
 
 ## Jonathan Timer
 - **Set time** with the −/+ buttons (minutes, 10 s, 1 s). Default 00:30.

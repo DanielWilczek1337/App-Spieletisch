@@ -16,6 +16,18 @@ data class PlayRecord(val id: Long, val game: String, val at: Long, val fromRoul
 
 const val MAX_SKIP = 10
 
+/** Longest allowed game name (keeps the roulette labels readable). */
+const val MAX_GAME_NAME = 40
+
+/** Game names are compared ignoring case and outer spaces ("catan " == "Catan"). */
+fun gameKey(name: String): String = name.trim().lowercase()
+
+/** Alphabetical, language-aware order (Ärger next to A, not after Z), ignoring case. */
+private val nameCollator = java.text.Collator.getInstance().apply {
+    strength = java.text.Collator.SECONDARY
+}
+val GameNameOrder: Comparator<String> = Comparator { a, b -> nameCollator.compare(a, b) }
+
 /** The game list and play history, saved on the phone so they survive closing the app. */
 class GamesViewModel(app: Application) : AndroidViewModel(app) {
 
@@ -34,18 +46,45 @@ class GamesViewModel(app: Application) : AndroidViewModel(app) {
 
     // ---------------- game list ----------------
 
+    /** True if another game (not [exceptId]) already has this name, ignoring case and outer spaces. */
+    fun isTaken(name: String, exceptId: Long? = null): Boolean =
+        _games.value.any { it.id != exceptId && gameKey(it.name) == gameKey(name) }
+
     fun add(name: String) {
-        val trimmed = name.trim()
-        if (trimmed.isEmpty()) return
+        val trimmed = name.trim().take(MAX_GAME_NAME).trim()
+        if (trimmed.isEmpty() || isTaken(trimmed)) return
         val nextId = (_games.value.maxOfOrNull { it.id } ?: 0L) + 1
         save(_games.value + Game(nextId, trimmed, checked = true))
     }
 
+    /** Renames a game; its history entries follow, so "played recently" still applies. */
+    fun rename(id: Long, name: String) {
+        val trimmed = name.trim().take(MAX_GAME_NAME).trim()
+        val old = _games.value.firstOrNull { it.id == id }?.name ?: return
+        if (trimmed.isEmpty() || trimmed == old || isTaken(trimmed, exceptId = id)) return
+        save(_games.value.map { if (it.id == id) it.copy(name = trimmed) else it })
+        if (_history.value.any { it.game == old }) {
+            saveHistory(_history.value.map { if (it.game == old) it.copy(game = trimmed) else it })
+        }
+    }
+
     fun toggle(id: Long) = save(_games.value.map { if (it.id == id) it.copy(checked = !it.checked) else it })
 
-    fun remove(id: Long) = save(_games.value.filterNot { it.id == id })
+    /** Deletes a game together with its history entries (unless another game has the same name). */
+    fun remove(id: Long) {
+        val name = _games.value.firstOrNull { it.id == id }?.name ?: return
+        val remaining = _games.value.filterNot { it.id == id }
+        save(remaining)
+        if (remaining.none { it.name == name } && _history.value.any { it.game == name }) {
+            saveHistory(_history.value.filterNot { it.game == name })
+        }
+    }
 
-    fun setAll(checked: Boolean) = save(_games.value.map { it.copy(checked = checked) })
+    fun playCount(name: String): Int = _history.value.count { it.game == name }
+
+    /** Checks/unchecks all games, or only those in [ids] (e.g. the current search results). */
+    fun setAll(checked: Boolean, ids: Set<Long>? = null) =
+        save(_games.value.map { if (ids == null || it.id in ids) it.copy(checked = checked) else it })
 
     /** Checked games that are not being skipped because they were played recently. */
     fun spinCandidates(): List<String> {
@@ -87,10 +126,15 @@ class GamesViewModel(app: Application) : AndroidViewModel(app) {
                 val o = arr.getJSONObject(it)
                 Game(o.getLong("id"), o.getString("name"), o.getBoolean("checked"))
             }
+                // Lists saved before names had to be unique: keep the first of each, checked if any was
+                .groupBy { gameKey(it.name) }
+                .values
+                .map { same -> same.first().copy(checked = same.any { it.checked }) }
         }.getOrDefault(emptyList())
     }
 
-    private fun saveHistory(list: List<PlayRecord>) {
+    private fun saveHistory(unsorted: List<PlayRecord>) {
+        val list = unsorted.sortedWith(LastPlayedFirst)
         _history.value = list
         val arr = JSONArray()
         list.forEach {
@@ -109,10 +153,13 @@ class GamesViewModel(app: Application) : AndroidViewModel(app) {
             (0 until arr.length()).map {
                 val o = arr.getJSONObject(it)
                 PlayRecord(o.getLong("id"), o.getString("game"), o.getLong("at"), o.getBoolean("roulette"))
-            }
+            }.sortedWith(LastPlayedFirst)
         }.getOrDefault(emptyList())
     }
 }
+
+/** History order: most recently played first (newer entry wins on equal times). */
+private val LastPlayedFirst = compareByDescending<PlayRecord> { it.at }.thenByDescending { it.id }
 
 /** Names of the games in the newest [skipLast] history entries. */
 fun skippedNames(history: List<PlayRecord>, skipLast: Int): Set<String> =

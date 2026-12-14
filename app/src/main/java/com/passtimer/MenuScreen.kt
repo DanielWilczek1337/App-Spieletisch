@@ -55,7 +55,7 @@ private data class MenuEntry(
 )
 
 @Composable
-fun MenuScreen(onTimer: () -> Unit, onRoulette: () -> Unit, onChess: () -> Unit, onPicker: () -> Unit) {
+fun MenuScreen(onTimer: () -> Unit, onRoulette: () -> Unit, onChess: () -> Unit, onPicker: () -> Unit, onScore: () -> Unit) {
     val entries = listOf(
         MenuEntry("⏱️", "Jonathan Timer", "Pass-around countdown",
             listOf(Color(0xFF16A34A), Color(0xFF0F5132)), onTimer),
@@ -65,6 +65,8 @@ fun MenuScreen(onTimer: () -> Unit, onRoulette: () -> Unit, onChess: () -> Unit,
             listOf(Color(0xFF3B82F6), Color(0xFF1E3A8A)), onChess),
         MenuEntry("👆", "Who starts?", "Fingers down, one gets picked",
             listOf(Color(0xFFA855F7), Color(0xFF581C87)), onPicker),
+        MenuEntry("📝", "Score Sheet", "Adds up every column for you",
+            listOf(Color(0xFFF97316), Color(0xFF9A3412)), onScore),
     )
 
     Box(
@@ -105,7 +107,7 @@ fun MenuScreen(onTimer: () -> Unit, onRoulette: () -> Unit, onChess: () -> Unit,
             FadeSlideIn(delayMs = 0) {
                 Column {
                     Text(
-                        "Spieletisch",
+                        "Stammtisch",
                         color = Color.White,
                         fontSize = 44.sp,
                         fontWeight = FontWeight.ExtraBold,

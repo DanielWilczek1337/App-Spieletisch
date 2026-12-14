@@ -16,6 +16,8 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.foundation.text.BasicText
+import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.OutlinedButton
@@ -37,6 +39,7 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextMeasurer
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.drawText
@@ -79,13 +82,19 @@ private data class Spin(
 @Composable
 fun RouletteScreen(games: List<String>, onEditGames: () -> Unit, onPlay: (String) -> Unit) {
     val progress = remember { Animatable(1f) }
-    var spin by remember { mutableStateOf<Spin?>(null) }
+    // When the game list changes (e.g. a played game drops off), the wheel starts fresh:
+    // marble back on the rim, no winner highlighted.
+    var spin by remember(games) { mutableStateOf<Spin?>(null) }
     var result by remember(games) { mutableStateOf<Int?>(null) }
     var spinning by remember { mutableStateOf(false) }
     var recorded by remember { mutableStateOf(false) }
+    /** Last game confirmed with "We play this", shown after the wheel was rebuilt without it. */
+    var saved by remember { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
     val haptics = LocalHapticFeedback.current
     val textMeasurer = rememberTextMeasurer()
+    // Label layouts per wheel size, so the spin animation doesn't re-measure every frame
+    val labelCache = remember(games) { mutableMapOf<Float, List<TextLayoutResult>>() }
 
     fun startSpin() {
         if (spinning || games.size < 2) return
@@ -106,6 +115,7 @@ fun RouletteScreen(games: List<String>, onEditGames: () -> Unit, onPlay: (String
         spin = Spin(wheelFrom, wheelTo, marbleFrom, marbleTo, pocketRel, startInPocket = prev != null)
         result = null
         recorded = false
+        saved = null
         spinning = true
         scope.launch {
             progress.snapTo(0f)
@@ -137,27 +147,43 @@ fun RouletteScreen(games: List<String>, onEditGames: () -> Unit, onPlay: (String
                     onClick = ::startSpin,
                 ),
         ) {
-            drawRoulette(games, spin, progress.value, result, textMeasurer)
+            drawRoulette(games, spin, progress.value, result, textMeasurer, labelCache)
         }
 
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
-            Text(
+            val showSaved = !spinning && result == null && saved != null
+            val showResult = (result != null && !spinning) || showSaved
+            // Long winning names shrink (down to 18sp, max 2 lines) instead of pushing the buttons away
+            BasicText(
                 text = when {
                     spinning -> "Rien ne va plus…"
                     result != null -> games.getOrNull(result!!) ?: ""
+                    showSaved -> saved!!
+                    games.size < 2 -> "Not enough games to spin"
                     else -> "Tap the wheel to spin"
                 },
-                color = if (result != null && !spinning) Color(0xFFFACC15) else Color.White,
-                fontSize = if (result != null && !spinning) 36.sp else 22.sp,
-                fontWeight = FontWeight.Bold,
-                textAlign = TextAlign.Center,
+                style = TextStyle(
+                    color = if (showResult) Color(0xFFFACC15) else Color.White,
+                    fontWeight = FontWeight.Bold,
+                    textAlign = TextAlign.Center,
+                ),
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+                autoSize = TextAutoSize.StepBased(
+                    minFontSize = 18.sp,
+                    maxFontSize = if (showResult) 36.sp else 22.sp,
+                ),
+                modifier = Modifier.padding(horizontal = 16.dp),
             )
             if (result != null && !spinning) {
                 Text("Tap the wheel to spin again", color = Color.White.copy(alpha = 0.7f), fontSize = 16.sp)
                 Spacer(Modifier.height(12.dp))
                 Button(
                     onClick = {
-                        games.getOrNull(result!!)?.let(onPlay)
+                        games.getOrNull(result!!)?.let {
+                            saved = it
+                            onPlay(it) // if the history skips it, the wheel is rebuilt without it
+                        }
                         recorded = true
                     },
                     enabled = !recorded,
@@ -172,11 +198,80 @@ fun RouletteScreen(games: List<String>, onEditGames: () -> Unit, onPlay: (String
                         fontWeight = FontWeight.Bold,
                     )
                 }
+            } else if (showSaved) {
+                Text(
+                    "Saved to history ✓ · taken off the wheel",
+                    color = Color.White.copy(alpha = 0.7f),
+                    fontSize = 16.sp,
+                    textAlign = TextAlign.Center,
+                )
+                Text(
+                    if (games.size < 2) "Add games or lower the skip count to spin again"
+                    else "Tap the wheel to spin again",
+                    color = Color.White.copy(alpha = 0.7f),
+                    fontSize = 16.sp,
+                    textAlign = TextAlign.Center,
+                )
             }
             Spacer(Modifier.height(16.dp))
             OutlinedButton(onClick = onEditGames, enabled = !spinning) {
                 Text("Edit games", color = Color.White, fontSize = 18.sp)
             }
+        }
+    }
+}
+
+/**
+ * Lays out each wheel label so it fits its pocket. For each font size, from normal down to 55 %:
+ * one line if it fits, otherwise two lines if the pocket is wide enough for them.
+ * Only if nothing fits at the smallest size is the label cut with "…".
+ */
+private fun DrawScope.fitLabels(
+    games: List<String>,
+    r: Float,
+    n: Int,
+    textMeasurer: TextMeasurer,
+): List<TextLayoutResult> {
+    val labelStart = r * 0.22f
+    val labelMax = r * (POCKET_IN - 0.25f)
+    val arcAtLabel = (2 * PI * r * 0.45f / n).toFloat()
+    val fontPx = min(r * 0.085f, arcAtLabel * 0.6f)
+    // Room across the pocket at the label's inner (narrowest) end
+    val maxHeight = (2 * PI * labelStart / n).toFloat() * 0.9f
+    val constraints = Constraints(maxWidth = labelMax.toInt().coerceAtLeast(1))
+
+    fun styleAt(scale: Float) = TextStyle(
+        color = Color.White,
+        fontSize = (fontPx * scale).toSp(),
+        lineHeight = (fontPx * scale * 1.05f).toSp(),
+        fontWeight = FontWeight.Bold,
+    )
+
+    fun measure(label: String, scale: Float, lines: Int) = textMeasurer.measure(
+        label,
+        styleAt(scale),
+        overflow = TextOverflow.Ellipsis,
+        maxLines = lines,
+        constraints = constraints,
+    )
+
+    // Two lines are fine if nothing is cut, they fit across the pocket and the break is between words
+    fun twoLinesFit(label: String, layout: TextLayoutResult): Boolean {
+        if (layout.hasVisualOverflow || layout.size.height > maxHeight) return false
+        if (layout.lineCount < 2) return true
+        val breakChar = label.getOrNull(layout.getLineEnd(0) - 1) ?: return false
+        return breakChar.isWhitespace() || breakChar == '-'
+    }
+
+    val scales = generateSequence(1f) { it - 0.05f }.takeWhile { it >= 0.55f - 0.001f }.toList()
+    return games.map { label ->
+        scales.firstNotNullOfOrNull { scale ->
+            measure(label, scale, 1).takeIf { !it.hasVisualOverflow }
+                ?: measure(label, scale, 2).takeIf { twoLinesFit(label, it) }
+        } ?: run {
+            // Still too long at the smallest size: use two lines if they fit across the pocket, then "…"
+            val two = measure(label, 0.55f, 2)
+            if (two.size.height <= maxHeight) two else measure(label, 0.55f, 1)
         }
     }
 }
@@ -187,6 +282,7 @@ private fun DrawScope.drawRoulette(
     t: Float,
     result: Int?,
     textMeasurer: TextMeasurer,
+    labelCache: MutableMap<Float, List<TextLayoutResult>>,
 ) {
     val n = games.size.coerceAtLeast(1)
     val seg = 360f / n
@@ -254,18 +350,9 @@ private fun DrawScope.drawRoulette(
         }
         // labels, reading outward from the hub
         val labelStart = r * 0.22f
-        val labelMax = r * (POCKET_IN - 0.25f)
-        val arcAtLabel = (2 * PI * r * 0.45f / n).toFloat()
-        val fontPx = min(r * 0.085f, arcAtLabel * 0.6f)
-        val style = TextStyle(color = Color.White, fontSize = fontPx.toSp(), fontWeight = FontWeight.Bold)
+        val layouts = labelCache.getOrPut(r) { fitLabels(games, r, n, textMeasurer) }
         for (i in 0 until n) {
-            val layout = textMeasurer.measure(
-                games.getOrElse(i) { "" },
-                style,
-                overflow = TextOverflow.Ellipsis,
-                maxLines = 1,
-                constraints = Constraints(maxWidth = labelMax.toInt().coerceAtLeast(1)),
-            )
+            val layout = layouts.getOrNull(i) ?: continue
             rotate(i * seg + seg / 2f, c) {
                 drawText(layout, topLeft = Offset(c.x + labelStart, c.y - layout.size.height / 2f))
             }

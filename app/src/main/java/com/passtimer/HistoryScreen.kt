@@ -124,6 +124,15 @@ fun HistoryScreen(vm: GamesViewModel, onBack: () -> Unit) {
                             verticalAlignment = Alignment.CenterVertically,
                             modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp),
                         ) {
+                            // 1. = most recently played
+                            Text(
+                                "${i + 1}.",
+                                color = Color.White.copy(alpha = 0.6f),
+                                fontSize = 16.sp,
+                                fontWeight = FontWeight.Bold,
+                                textAlign = TextAlign.End,
+                                modifier = Modifier.width(36.dp).padding(end = 6.dp),
+                            )
                             Text(
                                 if (record.fromRoulette) "🎰" else "✍️",
                                 fontSize = 22.sp,
@@ -170,7 +179,7 @@ fun HistoryScreen(vm: GamesViewModel, onBack: () -> Unit) {
             title = { Text("Which game did you play?") },
             text = {
                 LazyColumn(Modifier.heightIn(max = 400.dp)) {
-                    items(games.sortedBy { it.name.lowercase() }, key = { it.id }) { game ->
+                    items(games.sortedWith(compareBy(GameNameOrder) { it.name }), key = { it.id }) { game ->
                         Text(
                             game.name,
                             fontSize = 18.sp,
