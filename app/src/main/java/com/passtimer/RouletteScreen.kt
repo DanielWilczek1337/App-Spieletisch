@@ -16,6 +16,8 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -75,11 +77,12 @@ private data class Spin(
 )
 
 @Composable
-fun RouletteScreen(games: List<String>, onEditGames: () -> Unit) {
+fun RouletteScreen(games: List<String>, onEditGames: () -> Unit, onPlay: (String) -> Unit) {
     val progress = remember { Animatable(1f) }
     var spin by remember { mutableStateOf<Spin?>(null) }
     var result by remember(games) { mutableStateOf<Int?>(null) }
     var spinning by remember { mutableStateOf(false) }
+    var recorded by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     val haptics = LocalHapticFeedback.current
     val textMeasurer = rememberTextMeasurer()
@@ -102,6 +105,7 @@ fun RouletteScreen(games: List<String>, onEditGames: () -> Unit) {
 
         spin = Spin(wheelFrom, wheelTo, marbleFrom, marbleTo, pocketRel, startInPocket = prev != null)
         result = null
+        recorded = false
         spinning = true
         scope.launch {
             progress.snapTo(0f)
@@ -150,6 +154,24 @@ fun RouletteScreen(games: List<String>, onEditGames: () -> Unit) {
             )
             if (result != null && !spinning) {
                 Text("Tap the wheel to spin again", color = Color.White.copy(alpha = 0.7f), fontSize = 16.sp)
+                Spacer(Modifier.height(12.dp))
+                Button(
+                    onClick = {
+                        games.getOrNull(result!!)?.let(onPlay)
+                        recorded = true
+                    },
+                    enabled = !recorded,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = Color(0xFFFACC15),
+                        contentColor = Color.Black,
+                    ),
+                ) {
+                    Text(
+                        if (recorded) "Saved to history ✓" else "✓ We play this",
+                        fontSize = 18.sp,
+                        fontWeight = FontWeight.Bold,
+                    )
+                }
             }
             Spacer(Modifier.height(16.dp))
             OutlinedButton(onClick = onEditGames, enabled = !spinning) {

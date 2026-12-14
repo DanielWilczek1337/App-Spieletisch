@@ -10,6 +10,10 @@ Android app (Kotlin + Jetpack Compose) with a start menu offering three tools:
 - With at least 2 games checked, press **Spin** to open the wheel.
 - Tap the wheel: it spins clockwise while a marble rolls the other way along the rim,
   then bounces into a pocket. The pocket it lands in is the winner (shown below the wheel).
+- **✓ We play this** saves the pick to the history. **📜 History** (on the games screen) lists played
+  games with date; **+ We played a game** adds one by hand from the game list, ✕ removes an entry.
+- **Roulette skips** (in History, default 1, 0 = off): games from the last N plays are left off the wheel
+  and marked "Played recently" in the game list.
 
 ## Chess Clock
 - Setup: time per player, seconds added after each move, 2–8 players with names.

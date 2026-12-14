@@ -20,6 +20,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Checkbox
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
@@ -41,10 +42,14 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 
 @Composable
-fun GamesScreen(vm: GamesViewModel, onConfirm: () -> Unit) {
+fun GamesScreen(vm: GamesViewModel, onConfirm: () -> Unit, onHistory: () -> Unit) {
     val games by vm.games.collectAsStateWithLifecycle()
     var input by rememberSaveable { mutableStateOf("") }
-    val selectedCount = games.count { it.checked }
+    val history by vm.history.collectAsStateWithLifecycle()
+    val skipLast by vm.skipLast.collectAsStateWithLifecycle()
+    val skipped = skippedNames(history, skipLast)
+    val selectedCount = games.count { it.checked && it.name !in skipped }
+    val skippedChecked = games.count { it.checked && it.name in skipped }
 
     fun submit() {
         vm.add(input)
@@ -58,7 +63,18 @@ fun GamesScreen(vm: GamesViewModel, onConfirm: () -> Unit) {
             .safeDrawingPadding()
             .padding(16.dp),
     ) {
-        Text("Games", color = Color.White, fontSize = 28.sp, fontWeight = FontWeight.Bold)
+        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+            Text(
+                "Games",
+                color = Color.White,
+                fontSize = 28.sp,
+                fontWeight = FontWeight.Bold,
+                modifier = Modifier.weight(1f),
+            )
+            OutlinedButton(onClick = onHistory) {
+                Text("📜 History", color = Color.White, fontSize = 16.sp)
+            }
+        }
         Spacer(Modifier.height(12.dp))
 
         // Add a game
@@ -108,12 +124,22 @@ fun GamesScreen(vm: GamesViewModel, onConfirm: () -> Unit) {
                                 .padding(vertical = 2.dp),
                         ) {
                             Checkbox(checked = game.checked, onCheckedChange = { vm.toggle(game.id) })
-                            Text(
-                                game.name,
-                                color = if (game.checked) Color.White else Color.White.copy(alpha = 0.5f),
-                                fontSize = 18.sp,
-                                modifier = Modifier.weight(1f),
-                            )
+                            val isSkipped = game.name in skipped
+                            Column(Modifier.weight(1f)) {
+                                Text(
+                                    game.name,
+                                    color = if (game.checked && !isSkipped) Color.White
+                                    else Color.White.copy(alpha = 0.5f),
+                                    fontSize = 18.sp,
+                                )
+                                if (isSkipped) {
+                                    Text(
+                                        "Played recently · skipped by the roulette",
+                                        color = Color(0xFFFACC15),
+                                        fontSize = 12.sp,
+                                    )
+                                }
+                            }
                             TextButton(onClick = { vm.remove(game.id) }) {
                                 Text("✕", color = Color(0xFFF87171), fontSize = 18.sp)
                             }
@@ -132,7 +158,11 @@ fun GamesScreen(vm: GamesViewModel, onConfirm: () -> Unit) {
             colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF7F1D1D), contentColor = Color.White),
         ) {
             Text(
-                if (selectedCount >= 2) "Spin with $selectedCount games" else "Select at least 2 games",
+                when {
+                    selectedCount >= 2 -> "Spin with $selectedCount games"
+                    skippedChecked > 0 -> "Need 2 games that weren't played recently"
+                    else -> "Select at least 2 games"
+                },
                 fontSize = 20.sp,
                 fontWeight = FontWeight.Bold,
             )
