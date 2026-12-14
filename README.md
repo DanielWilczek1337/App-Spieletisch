@@ -29,10 +29,15 @@ Android app (Kotlin + Jetpack Compose) with a start menu offering three tools:
 
 ## Score Sheet
 - One column per player in its own soft colour (tap the name to change colour, press and hold to rename, ✕ removes, **+ Player** adds up to 10).
-- Rows are numbered and scroll endlessly: a new empty row appears whenever the last one is used.
+- First choose the sheet type:
+  - **Continuous Rows**: rows are numbered and scroll endlessly; a new empty row appears whenever the last one is used.
+  - **Named Rows**: each row gets its own name (e.g. one per scoring rule). Tap a row name to rename or delete it,
+    **+ Add row** at the bottom adds one.
 - The header (names) and the Σ row (totals) always stay visible. Totals update while typing;
   the leader gets a 👑. Anything that isn't a number (e.g. "x") is shown in red and ignored.
-- **New game** clears all scores but keeps the players. Everything is saved on the phone.
+- Turn the phone sideways for a landscape view (only the score sheet rotates; follows the auto-rotate setting).
+- **New game** clears all scores but keeps the players (and row names); from there **Change sheet type**
+  goes back to the type selection. Everything is saved on the phone.
 
 ## Jonathan Timer
 - **Set time** with the −/+ buttons (minutes, 10 s, 1 s). Default 00:30.

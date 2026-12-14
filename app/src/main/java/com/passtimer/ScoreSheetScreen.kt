@@ -1,5 +1,7 @@
 package com.passtimer
 
+import android.app.Activity
+import android.content.pm.ActivityInfo
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.ExperimentalFoundationApi
@@ -24,6 +26,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.foundation.text.BasicTextField
@@ -36,6 +39,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -44,6 +48,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
@@ -63,12 +68,34 @@ private val GridLine = Color.White.copy(alpha = 0.12f)
 private val HeaderText = Color(0xFF1E1E24)
 private val Gold = Color(0xFFFACC15)
 private val NumColWidth = 44.dp
+private val NameColWidth = 112.dp
 private val MinColWidth = 84.dp
 
 @Composable
 fun ScoreSheetScreen(vm: ScoreViewModel) {
     val sheet by vm.sheet.collectAsStateWithLifecycle()
     var confirmClear by remember { mutableStateOf(false) }
+    var choosing by remember { mutableStateOf(false) }
+
+    // The rest of the app is portrait-only; the score sheet follows the phone into landscape
+    // (more room for many players). Respects the phone's auto-rotate setting.
+    val activity = LocalContext.current as? Activity
+    DisposableEffect(activity) {
+        activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_FULL_USER
+        onDispose { activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT }
+    }
+
+    // First visit (or "Change sheet type"): pick continuous or named rows.
+    if (sheet.mode == null || choosing) {
+        ScoreModeChooser(
+            current = sheet.mode,
+            onPick = { vm.chooseMode(it); choosing = false },
+            onCancel = { choosing = false },
+        )
+        return
+    }
+    val named = sheet.mode == RowMode.NAMED
+    val labelWidth = if (named) NameColWidth else NumColWidth
     val hScroll = rememberScrollState()
     val totals = sheet.totals
     val best = totals.maxOrNull()
@@ -108,7 +135,7 @@ fun ScoreSheetScreen(vm: ScoreViewModel) {
         ) {
             // Columns share the width; with many players they keep a minimum width and scroll sideways.
             val n = sheet.players.size
-            val colWidth = maxOf(MinColWidth, (maxWidth - NumColWidth) / n)
+            val colWidth = maxOf(MinColWidth, (maxWidth - labelWidth) / n)
 
             Column(Modifier.fillMaxSize()) {
                 // ---- header: player names (always visible) ----
@@ -117,7 +144,7 @@ fun ScoreSheetScreen(vm: ScoreViewModel) {
                         .background(HeaderBg, RoundedCornerShape(topStart = 12.dp, topEnd = 12.dp))
                         .height(56.dp),
                 ) {
-                    NumberCell("#", bold = true)
+                    NumberCell(if (named) "Row" else "#", labelWidth, bold = true)
                     Row(Modifier.horizontalScroll(hScroll)) {
                         sheet.players.forEachIndexed { c, name ->
                             HeaderCell(
@@ -134,20 +161,38 @@ fun ScoreSheetScreen(vm: ScoreViewModel) {
                     }
                 }
 
-                // ---- numbered rows (scroll) ----
+                // ---- rows (scroll): numbered, or named by the players ----
                 LazyColumn(Modifier.weight(1f).fillMaxWidth()) {
                     itemsIndexed(sheet.rows) { r, row ->
                         Row(
                             Modifier
                                 .height(48.dp)
                         ) {
-                            NumberCell("${r + 1}")
+                            if (named) {
+                                RowNameCell(
+                                    name = sheet.rowNames.getOrElse(r) { "" },
+                                    placeholder = "Row ${r + 1}",
+                                    canRemove = sheet.rows.size > 1,
+                                    onRename = { vm.renameRow(r, it) },
+                                    onRemove = { vm.removeRow(r) },
+                                )
+                            } else {
+                                NumberCell("${r + 1}", labelWidth)
+                            }
                             Row(Modifier.horizontalScroll(hScroll)) {
                                 row.forEachIndexed { c, value ->
                                     val tint = colorOf(sheet, c).copy(alpha = if (r % 2 == 0) 0.10f else 0.15f)
                                     ScoreCell(value, colWidth, tint) { vm.setCell(r, c, it) }
                                 }
                             }
+                        }
+                    }
+                    if (named) {
+                        item {
+                            TextButton(
+                                onClick = vm::addRow,
+                                modifier = Modifier.fillMaxWidth().height(48.dp),
+                            ) { Text("+ Add row", color = Color.White.copy(alpha = 0.8f), fontSize = 16.sp) }
                         }
                     }
                 }
@@ -158,7 +203,7 @@ fun ScoreSheetScreen(vm: ScoreViewModel) {
                         .background(FooterBg, RoundedCornerShape(bottomStart = 12.dp, bottomEnd = 12.dp))
                         .height(56.dp),
                 ) {
-                    NumberCell("Σ", bold = true)
+                    NumberCell("Σ", labelWidth, bold = true)
                     Row(Modifier.horizontalScroll(hScroll)) {
                         totals.forEachIndexed { c, t ->
                             val leader = anyScore && t == best
@@ -189,19 +234,169 @@ fun ScoreSheetScreen(vm: ScoreViewModel) {
         AlertDialog(
             onDismissRequest = { confirmClear = false },
             title = { Text("Start a new game?") },
-            text = { Text("All scores are cleared. The players stay.") },
+            text = {
+                Text(
+                    if (named) "All scores are cleared. The players and row names stay."
+                    else "All scores are cleared. The players stay.",
+                )
+            },
             confirmButton = {
                 TextButton(onClick = { confirmClear = false; vm.clearScores() }) { Text("Clear scores") }
             },
-            dismissButton = { TextButton(onClick = { confirmClear = false }) { Text("Cancel") } },
+            dismissButton = {
+                Row {
+                    TextButton(onClick = { confirmClear = false; choosing = true }) { Text("Change sheet type") }
+                    TextButton(onClick = { confirmClear = false }) { Text("Cancel") }
+                }
+            },
         )
     }
 }
 
 @Composable
-private fun NumberCell(text: String, bold: Boolean = false) {
+private fun ScoreModeChooser(current: RowMode?, onPick: (RowMode) -> Unit, onCancel: () -> Unit) {
+    Column(
+        Modifier
+            .fillMaxSize()
+            .background(SheetBg)
+            .safeDrawingPadding()
+            .verticalScroll(rememberScrollState())
+            .padding(16.dp),
+        verticalArrangement = Arrangement.Center,
+    ) {
+        Text("Score Sheet", color = Color.White, fontSize = 28.sp, fontWeight = FontWeight.Bold)
+        Text(
+            "How should the rows work?",
+            color = Color.White.copy(alpha = 0.6f),
+            fontSize = 16.sp,
+        )
+        Spacer(Modifier.height(24.dp))
+        ModeCard(
+            emoji = "🔢",
+            title = "Continuous Rows",
+            text = "Numbered rows 1, 2, 3 … that keep going. One row per round.",
+            selected = current == RowMode.CONTINUOUS,
+            onClick = { onPick(RowMode.CONTINUOUS) },
+        )
+        Spacer(Modifier.height(16.dp))
+        ModeCard(
+            emoji = "🏷️",
+            title = "Named Rows",
+            text = "Give every row its own name, e.g. one row per scoring rule of the game.",
+            selected = current == RowMode.NAMED,
+            onClick = { onPick(RowMode.NAMED) },
+        )
+        if (current != null) {
+            Spacer(Modifier.height(16.dp))
+            Text(
+                "Picking a type starts with empty scores. The players stay.",
+                color = Color.White.copy(alpha = 0.6f),
+                fontSize = 14.sp,
+            )
+            Spacer(Modifier.height(8.dp))
+            OutlinedButton(onClick = onCancel, modifier = Modifier.fillMaxWidth()) {
+                Text("Back to the sheet", color = Color.White)
+            }
+        }
+    }
+}
+
+@Composable
+private fun ModeCard(emoji: String, title: String, text: String, selected: Boolean, onClick: () -> Unit) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(HeaderBg, RoundedCornerShape(20.dp))
+            .border(
+                if (selected) 2.dp else 1.dp,
+                if (selected) Gold else GridLine,
+                RoundedCornerShape(20.dp),
+            )
+            .clickable(onClick = onClick)
+            .padding(20.dp),
+    ) {
+        Text(emoji, fontSize = 36.sp)
+        Spacer(Modifier.width(16.dp))
+        Column(Modifier.weight(1f)) {
+            Text(title, color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.Bold)
+            Text(text, color = Color.White.copy(alpha = 0.7f), fontSize = 14.sp)
+        }
+    }
+}
+
+/** Name of a row in "Named Rows" mode: tap to rename or delete it. */
+@Composable
+private fun RowNameCell(
+    name: String,
+    placeholder: String,
+    canRemove: Boolean,
+    onRename: (String) -> Unit,
+    onRemove: () -> Unit,
+) {
+    var editing by remember { mutableStateOf(false) }
     Box(
-        Modifier.width(NumColWidth).fillMaxHeight().cellBorder(),
+        Modifier
+            .width(NameColWidth)
+            .fillMaxHeight()
+            .cellBorder()
+            .clickable { editing = true }
+            .padding(horizontal = 6.dp),
+        contentAlignment = Alignment.CenterStart,
+    ) {
+        // Long names shrink and use up to 2 lines before they're cut off.
+        BasicText(
+            name.ifBlank { placeholder },
+            style = TextStyle(
+                color = Color.White.copy(alpha = if (name.isBlank()) 0.4f else 0.9f),
+                fontWeight = FontWeight.Bold,
+                lineHeight = 14.sp,
+            ),
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+            autoSize = TextAutoSize.StepBased(minFontSize = 9.sp, maxFontSize = 14.sp, stepSize = 0.5.sp),
+        )
+    }
+
+    if (editing) {
+        var draft by remember { mutableStateOf(name) }
+        AlertDialog(
+            onDismissRequest = { editing = false },
+            title = { Text("Row name") },
+            text = {
+                OutlinedTextField(
+                    value = draft,
+                    onValueChange = { draft = it },
+                    singleLine = true,
+                    placeholder = { Text(placeholder) },
+                    keyboardOptions = KeyboardOptions(
+                        capitalization = KeyboardCapitalization.Sentences,
+                        imeAction = ImeAction.Done,
+                    ),
+                    keyboardActions = KeyboardActions(onDone = { onRename(draft.trim()); editing = false }),
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = { onRename(draft.trim()); editing = false }) { Text("Save") }
+            },
+            dismissButton = {
+                Row {
+                    if (canRemove) {
+                        TextButton(onClick = { onRemove(); editing = false }) {
+                            Text("Delete row", color = Color(0xFFF87171))
+                        }
+                    }
+                    TextButton(onClick = { editing = false }) { Text("Cancel") }
+                }
+            },
+        )
+    }
+}
+
+@Composable
+private fun NumberCell(text: String, width: Dp, bold: Boolean = false) {
+    Box(
+        Modifier.width(width).fillMaxHeight().cellBorder(),
         contentAlignment = Alignment.Center,
     ) {
         Text(

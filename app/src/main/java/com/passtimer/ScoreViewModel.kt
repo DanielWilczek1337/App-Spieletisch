@@ -11,6 +11,15 @@ import org.json.JSONArray
 const val SCORE_MIN_PLAYERS = 1
 const val SCORE_MAX_PLAYERS = 10
 private const val START_ROWS = 10
+private const val START_NAMED_ROWS = 5
+
+/** How the rows of the sheet work. */
+enum class RowMode {
+    /** Numbered rows 1, 2, 3 … that keep going (one per round). */
+    CONTINUOUS,
+    /** A fixed set of rows the players name themselves (e.g. one per scoring rule). */
+    NAMED,
+}
 
 /** Soft, lightly saturated colours; one per player. */
 val PlayerColors = listOf(
@@ -24,6 +33,10 @@ data class ScoreSheet(
     val colors: List<Int> = listOf(0, 1),
     /** rows[r][c] = what was typed for player c in row r (kept as text; non-numbers are ignored). */
     val rows: List<List<String>> = List(START_ROWS) { List(2) { "" } },
+    /** null = not chosen yet, the sheet type selection is shown. */
+    val mode: RowMode? = null,
+    /** One name per row; only used with [RowMode.NAMED]. */
+    val rowNames: List<String> = emptyList(),
 ) {
     val totals: List<Double>
         get() = players.indices.map { c -> rows.sumOf { parseScore(it.getOrElse(c) { "" }) ?: 0.0 } }
@@ -50,8 +63,8 @@ class ScoreViewModel(app: Application) : AndroidViewModel(app) {
     fun setCell(row: Int, col: Int, value: String) = edit { s ->
         val rows = s.rows.toMutableList()
         rows[row] = rows[row].toMutableList().also { it[col] = value }
-        // Always keep an empty row at the bottom, so the sheet never runs out.
-        if (rows.last().any { it.isNotBlank() }) rows += List(s.players.size) { "" }
+        // Continuous rows: always keep an empty row at the bottom, so the sheet never runs out.
+        if (s.mode != RowMode.NAMED && rows.last().any { it.isNotBlank() }) rows += List(s.players.size) { "" }
         s.copy(rows = rows)
     }
 
@@ -85,9 +98,44 @@ class ScoreViewModel(app: Application) : AndroidViewModel(app) {
         )
     }
 
-    /** New game: same players, all scores cleared. */
+    /** New game: same players (and row names), all scores cleared. */
     fun clearScores() = edit { s ->
-        s.copy(rows = List(START_ROWS) { List(s.players.size) { "" } })
+        if (s.mode == RowMode.NAMED) s.copy(rows = s.rows.map { r -> r.map { "" } })
+        else s.copy(rows = List(START_ROWS) { List(s.players.size) { "" } })
+    }
+
+    /** Picks the sheet type; starts with empty scores, players stay. */
+    fun chooseMode(mode: RowMode) = edit { s ->
+        when (mode) {
+            RowMode.CONTINUOUS -> s.copy(
+                mode = mode,
+                rows = List(START_ROWS) { List(s.players.size) { "" } },
+                rowNames = emptyList(),
+            )
+            RowMode.NAMED -> s.copy(
+                mode = mode,
+                rows = List(START_NAMED_ROWS) { List(s.players.size) { "" } },
+                rowNames = List(START_NAMED_ROWS) { "" },
+            )
+        }
+    }
+
+    // ---- named rows ----
+
+    fun addRow() = edit { s ->
+        s.copy(rows = s.rows + listOf(List(s.players.size) { "" }), rowNames = s.rowNames + "")
+    }
+
+    fun renameRow(row: Int, name: String) = edit { s ->
+        s.copy(rowNames = s.rowNames.toMutableList().also { it[row] = name })
+    }
+
+    fun removeRow(row: Int) = edit { s ->
+        if (s.rows.size <= 1) s
+        else s.copy(
+            rows = s.rows.filterIndexed { i, _ -> i != row },
+            rowNames = s.rowNames.filterIndexed { i, _ -> i != row },
+        )
     }
 
     private inline fun edit(change: (ScoreSheet) -> ScoreSheet) {
@@ -97,6 +145,8 @@ class ScoreViewModel(app: Application) : AndroidViewModel(app) {
             .putString("players", JSONArray(new.players).toString())
             .putString("colors", JSONArray(new.colors).toString())
             .putString("rows", JSONArray(new.rows.map { JSONArray(it) }).toString())
+            .putString("mode", new.mode?.name)
+            .putString("rowNames", JSONArray(new.rowNames).toString())
             .apply()
     }
 
@@ -113,6 +163,13 @@ class ScoreViewModel(app: Application) : AndroidViewModel(app) {
             val row = r.getJSONArray(i)
             List(players.size) { c -> if (c < row.length()) row.getString(c) else "" }
         }.ifEmpty { List(START_ROWS) { List(players.size) { "" } } }
-        ScoreSheet(players, colors, rows)
+        // Sheets saved before there was a choice were continuous.
+        val mode = prefs.getString("mode", null)?.let { m -> RowMode.entries.firstOrNull { it.name == m } }
+            ?: RowMode.CONTINUOUS
+        val rowNames = if (mode == RowMode.NAMED) {
+            val a = JSONArray(prefs.getString("rowNames", "[]"))
+            List(rows.size) { i -> if (i < a.length()) a.getString(i) else "" }
+        } else emptyList()
+        ScoreSheet(players, colors, rows, mode, rowNames)
     }.getOrDefault(ScoreSheet())
 }
