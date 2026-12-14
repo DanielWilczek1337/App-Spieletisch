@@ -40,6 +40,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -47,19 +48,24 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import kotlinx.coroutines.delay
 
 private val SheetBg = Color(0xFF1E1E24)
 private val HeaderBg = Color(0xFF2A2A33)
@@ -74,8 +80,11 @@ private val MinColWidth = 84.dp
 @Composable
 fun ScoreSheetScreen(vm: ScoreViewModel) {
     val sheet by vm.sheet.collectAsStateWithLifecycle()
+    val undoSnapshot by vm.undoSnapshot.collectAsStateWithLifecycle()
+    val templates by vm.templates.collectAsStateWithLifecycle()
     var confirmClear by remember { mutableStateOf(false) }
     var choosing by remember { mutableStateOf(false) }
+    var savingTemplate by remember { mutableStateOf(false) }
 
     // The rest of the app is portrait-only; the score sheet follows the phone into landscape
     // (more room for many players). Respects the phone's auto-rotate setting.
@@ -89,7 +98,10 @@ fun ScoreSheetScreen(vm: ScoreViewModel) {
     if (sheet.mode == null || choosing) {
         ScoreModeChooser(
             current = sheet.mode,
+            templates = templates,
             onPick = { vm.chooseMode(it); choosing = false },
+            onTemplate = { vm.applyTemplate(it); choosing = false },
+            onDeleteTemplate = { vm.deleteTemplate(it.name) },
             onCancel = { choosing = false },
         )
         return
@@ -101,6 +113,7 @@ fun ScoreSheetScreen(vm: ScoreViewModel) {
     val best = totals.maxOrNull()
     val anyScore = sheet.rows.any { r -> r.any { parseScore(it) != null } }
 
+    Box(Modifier.fillMaxSize()) {
     Column(
         Modifier
             .fillMaxSize()
@@ -189,10 +202,17 @@ fun ScoreSheetScreen(vm: ScoreViewModel) {
                     }
                     if (named) {
                         item {
-                            TextButton(
-                                onClick = vm::addRow,
-                                modifier = Modifier.fillMaxWidth().height(48.dp),
-                            ) { Text("+ Add row", color = Color.White.copy(alpha = 0.8f), fontSize = 16.sp) }
+                            Row(Modifier.fillMaxWidth().height(48.dp)) {
+                                TextButton(onClick = vm::addRow, modifier = Modifier.weight(1f).fillMaxHeight()) {
+                                    Text("+ Add row", color = Color.White.copy(alpha = 0.8f), fontSize = 16.sp)
+                                }
+                                TextButton(
+                                    onClick = { savingTemplate = true },
+                                    modifier = Modifier.weight(1f).fillMaxHeight(),
+                                ) {
+                                    Text("💾 Save as template", color = Color.White.copy(alpha = 0.8f), fontSize = 16.sp)
+                                }
+                            }
                         }
                     }
                 }
@@ -230,6 +250,39 @@ fun ScoreSheetScreen(vm: ScoreViewModel) {
         }
     }
 
+    // "New game" / type change can be undone for a few seconds
+    if (undoSnapshot != null) {
+        LaunchedEffect(undoSnapshot) {
+            delay(8_000)
+            vm.dismissUndo()
+        }
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .safeDrawingPadding()
+                .padding(start = 24.dp, end = 24.dp, bottom = 84.dp)
+                .background(Color(0xFF3A3A44), RoundedCornerShape(12.dp))
+                .border(1.dp, GridLine, RoundedCornerShape(12.dp))
+                .padding(start = 16.dp, end = 4.dp),
+        ) {
+            Text("Sheet cleared", color = Color.White, fontSize = 16.sp)
+            Spacer(Modifier.width(12.dp))
+            TextButton(onClick = vm::undo) {
+                Text("Undo", color = Gold, fontSize = 16.sp, fontWeight = FontWeight.Bold)
+            }
+        }
+    }
+    }
+
+    if (savingTemplate) {
+        TemplateNameDialog(
+            existing = templates.map { it.name },
+            onSave = { vm.saveTemplate(it); savingTemplate = false },
+            onDismiss = { savingTemplate = false },
+        )
+    }
+
     if (confirmClear) {
         AlertDialog(
             onDismissRequest = { confirmClear = false },
@@ -254,7 +307,15 @@ fun ScoreSheetScreen(vm: ScoreViewModel) {
 }
 
 @Composable
-private fun ScoreModeChooser(current: RowMode?, onPick: (RowMode) -> Unit, onCancel: () -> Unit) {
+private fun ScoreModeChooser(
+    current: RowMode?,
+    templates: List<RowTemplate>,
+    onPick: (RowMode) -> Unit,
+    onTemplate: (RowTemplate) -> Unit,
+    onDeleteTemplate: (RowTemplate) -> Unit,
+    onCancel: () -> Unit,
+) {
+    var deleting by remember { mutableStateOf<RowTemplate?>(null) }
     Column(
         Modifier
             .fillMaxSize()
@@ -286,6 +347,40 @@ private fun ScoreModeChooser(current: RowMode?, onPick: (RowMode) -> Unit, onCan
             selected = current == RowMode.NAMED,
             onClick = { onPick(RowMode.NAMED) },
         )
+        if (templates.isNotEmpty()) {
+            Spacer(Modifier.height(12.dp))
+            Text(
+                "Or start from a template:",
+                color = Color.White.copy(alpha = 0.6f),
+                fontSize = 14.sp,
+            )
+            Spacer(Modifier.height(6.dp))
+            templates.forEach { t ->
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 3.dp)
+                        .background(HeaderBg, RoundedCornerShape(12.dp))
+                        .clickable { onTemplate(t) }
+                        .padding(start = 16.dp),
+                ) {
+                    Column(Modifier.weight(1f).padding(vertical = 10.dp)) {
+                        Text("📋 ${t.name}", color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.Bold)
+                        Text(
+                            t.rows.joinToString(" · "),
+                            color = Color.White.copy(alpha = 0.55f),
+                            fontSize = 12.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                    TextButton(onClick = { deleting = t }) {
+                        Text("✕", color = Color(0xFFF87171), fontSize = 16.sp)
+                    }
+                }
+            }
+        }
         if (current != null) {
             Spacer(Modifier.height(16.dp))
             Text(
@@ -299,6 +394,53 @@ private fun ScoreModeChooser(current: RowMode?, onPick: (RowMode) -> Unit, onCan
             }
         }
     }
+
+    deleting?.let { t ->
+        AlertDialog(
+            onDismissRequest = { deleting = null },
+            title = { Text("Delete template \"${t.name}\"?") },
+            text = { Text("Sheets already using its rows are not affected.") },
+            confirmButton = {
+                TextButton(onClick = { onDeleteTemplate(t); deleting = null }) {
+                    Text("Delete", color = Color(0xFFF87171))
+                }
+            },
+            dismissButton = { TextButton(onClick = { deleting = null }) { Text("Cancel") } },
+        )
+    }
+}
+
+@Composable
+private fun TemplateNameDialog(existing: List<String>, onSave: (String) -> Unit, onDismiss: () -> Unit) {
+    var text by remember { mutableStateOf(TextFieldValue("")) }
+    val focus = remember { FocusRequester() }
+    LaunchedEffect(Unit) { focus.requestFocus() }
+    val overwrites = existing.any { it.equals(text.text.trim(), ignoreCase = true) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Save rows as template") },
+        text = {
+            OutlinedTextField(
+                value = text,
+                onValueChange = { text = it },
+                singleLine = true,
+                placeholder = { Text("Name, e.g. the game") },
+                supportingText = if (overwrites) {
+                    { Text("Replaces the template with this name") }
+                } else null,
+                keyboardOptions = KeyboardOptions(
+                    capitalization = KeyboardCapitalization.Sentences,
+                    imeAction = ImeAction.Done,
+                ),
+                keyboardActions = KeyboardActions(onDone = { if (text.text.isNotBlank()) onSave(text.text) }),
+                modifier = Modifier.focusRequester(focus),
+            )
+        },
+        confirmButton = {
+            TextButton(onClick = { onSave(text.text) }, enabled = text.text.isNotBlank()) { Text("Save") }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
+    )
 }
 
 @Composable
@@ -359,7 +501,9 @@ private fun RowNameCell(
     }
 
     if (editing) {
-        var draft by remember { mutableStateOf(name) }
+        var draft by remember { mutableStateOf(TextFieldValue(name, TextRange(name.length))) }
+        val focus = remember { FocusRequester() }
+        LaunchedEffect(Unit) { focus.requestFocus() }
         AlertDialog(
             onDismissRequest = { editing = false },
             title = { Text("Row name") },
@@ -373,11 +517,12 @@ private fun RowNameCell(
                         capitalization = KeyboardCapitalization.Sentences,
                         imeAction = ImeAction.Done,
                     ),
-                    keyboardActions = KeyboardActions(onDone = { onRename(draft.trim()); editing = false }),
+                    keyboardActions = KeyboardActions(onDone = { onRename(draft.text.trim()); editing = false }),
+                    modifier = Modifier.focusRequester(focus),
                 )
             },
             confirmButton = {
-                TextButton(onClick = { onRename(draft.trim()); editing = false }) { Text("Save") }
+                TextButton(onClick = { onRename(draft.text.trim()); editing = false }) { Text("Save") }
             },
             dismissButton = {
                 Row {
@@ -459,7 +604,9 @@ private fun HeaderCell(
     }
 
     if (editing) {
-        var draft by remember { mutableStateOf(name) }
+        var draft by remember { mutableStateOf(TextFieldValue(name, TextRange(name.length))) }
+        val focus = remember { FocusRequester() }
+        LaunchedEffect(Unit) { focus.requestFocus() }
         AlertDialog(
             onDismissRequest = { editing = false },
             title = { Text("Player name") },
@@ -473,11 +620,12 @@ private fun HeaderCell(
                         capitalization = KeyboardCapitalization.Words,
                         imeAction = ImeAction.Done,
                     ),
-                    keyboardActions = KeyboardActions(onDone = { onRename(draft.trim()); editing = false }),
+                    keyboardActions = KeyboardActions(onDone = { onRename(draft.text.trim()); editing = false }),
+                    modifier = Modifier.focusRequester(focus),
                 )
             },
             confirmButton = {
-                TextButton(onClick = { onRename(draft.trim()); editing = false }) { Text("Save") }
+                TextButton(onClick = { onRename(draft.text.trim()); editing = false }) { Text("Save") }
             },
             dismissButton = { TextButton(onClick = { editing = false }) { Text("Cancel") } },
         )

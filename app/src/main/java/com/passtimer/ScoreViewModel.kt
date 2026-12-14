@@ -7,6 +7,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import org.json.JSONArray
+import org.json.JSONObject
 
 const val SCORE_MIN_PLAYERS = 1
 const val SCORE_MAX_PLAYERS = 10
@@ -42,6 +43,9 @@ data class ScoreSheet(
         get() = players.indices.map { c -> rows.sumOf { parseScore(it.getOrElse(c) { "" }) ?: 0.0 } }
 }
 
+/** A saved set of row names for "Named Rows", e.g. all scoring categories of one game. */
+data class RowTemplate(val name: String, val rows: List<String>)
+
 private fun freeColor(used: List<Int>): Int =
     PlayerColors.indices.firstOrNull { it !in used } ?: (used.size % PlayerColors.size)
 
@@ -59,6 +63,13 @@ class ScoreViewModel(app: Application) : AndroidViewModel(app) {
 
     private val _sheet = MutableStateFlow(load())
     val sheet: StateFlow<ScoreSheet> = _sheet.asStateFlow()
+
+    /** The sheet as it was before "New game" / a type change, while that can still be undone. */
+    private val _undo = MutableStateFlow<ScoreSheet?>(null)
+    val undoSnapshot: StateFlow<ScoreSheet?> = _undo.asStateFlow()
+
+    private val _templates = MutableStateFlow(loadTemplates())
+    val templates: StateFlow<List<RowTemplate>> = _templates.asStateFlow()
 
     fun setCell(row: Int, col: Int, value: String) = edit { s ->
         val rows = s.rows.toMutableList()
@@ -99,13 +110,13 @@ class ScoreViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /** New game: same players (and row names), all scores cleared. */
-    fun clearScores() = edit { s ->
+    fun clearScores() = undoable { s ->
         if (s.mode == RowMode.NAMED) s.copy(rows = s.rows.map { r -> r.map { "" } })
         else s.copy(rows = List(START_ROWS) { List(s.players.size) { "" } })
     }
 
     /** Picks the sheet type; starts with empty scores, players stay. */
-    fun chooseMode(mode: RowMode) = edit { s ->
+    fun chooseMode(mode: RowMode) = undoable { s ->
         when (mode) {
             RowMode.CONTINUOUS -> s.copy(
                 mode = mode,
@@ -138,8 +149,67 @@ class ScoreViewModel(app: Application) : AndroidViewModel(app) {
         )
     }
 
+    // ---- undo (for "New game" and type/template changes) ----
+
+    /** Restores the sheet from before the last "New game" / type change. */
+    fun undo() {
+        val before = _undo.value ?: return
+        edit { before }
+    }
+
+    fun dismissUndo() {
+        _undo.value = null
+    }
+
+    /** Like [edit], but remembers the old sheet so the change can be undone. */
+    private inline fun undoable(change: (ScoreSheet) -> ScoreSheet) {
+        val before = _sheet.value
+        edit(change)
+        // Nothing to undo on the very first type choice or if nothing changed
+        if (before.mode != null && before != _sheet.value) _undo.value = before
+    }
+
+    // ---- templates for named rows ----
+
+    /** Saves the current row names under [name] (replaces a template with the same name). */
+    fun saveTemplate(name: String) {
+        val n = name.trim()
+        if (n.isEmpty()) return
+        val rows = _sheet.value.rowNames.mapIndexed { i, r -> r.ifBlank { "Row ${i + 1}" } }
+        val others = _templates.value.filterNot { it.name.equals(n, ignoreCase = true) }
+        saveTemplates((others + RowTemplate(n, rows)).sortedWith(compareBy(GameNameOrder) { it.name }))
+    }
+
+    fun deleteTemplate(name: String) = saveTemplates(_templates.value.filterNot { it.name == name })
+
+    /** Starts a named-rows sheet with the template's rows; scores are empty, players stay. */
+    fun applyTemplate(t: RowTemplate) = undoable { s ->
+        s.copy(
+            mode = RowMode.NAMED,
+            rowNames = t.rows,
+            rows = List(t.rows.size.coerceAtLeast(1)) { List(s.players.size) { "" } },
+        )
+    }
+
+    private fun saveTemplates(list: List<RowTemplate>) {
+        _templates.value = list
+        val arr = JSONArray()
+        list.forEach { arr.put(JSONObject().put("name", it.name).put("rows", JSONArray(it.rows))) }
+        prefs.edit().putString("templates", arr.toString()).apply()
+    }
+
+    private fun loadTemplates(): List<RowTemplate> = runCatching {
+        val arr = JSONArray(prefs.getString("templates", "[]"))
+        List(arr.length()) { i ->
+            val o = arr.getJSONObject(i)
+            val rows = o.getJSONArray("rows")
+            RowTemplate(o.getString("name"), List(rows.length()) { rows.getString(it) })
+        }
+    }.getOrDefault(emptyList())
+
     private inline fun edit(change: (ScoreSheet) -> ScoreSheet) {
         val new = change(_sheet.value)
+        _undo.value = null // any other change makes the old sheet stale
         _sheet.value = new
         prefs.edit()
             .putString("players", JSONArray(new.players).toString())

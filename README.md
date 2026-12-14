@@ -7,9 +7,11 @@ Android app (Kotlin + Jetpack Compose) with a start menu offering three tools:
 - Type a game name and press **Add** (or the keyboard's Done). New games start checked.
 - The list is sorted alphabetically (Ä/Ö/Ü sort next to A/O/U).
 - The same field searches: while typing, the list only shows matching games (Select all / none then only affect those).
-- Tap a row or its checkbox to check/uncheck; press and hold a row to rename it; ✕ deletes (together with its history entries, after asking); Select all / none at the top.
+- Tap a row or its checkbox to check/uncheck; press and hold a row to edit its name and player count (min/max, e.g. 👥 2–4); ✕ deletes (together with its history entries, after asking); Select all / none at the top.
 - Game names are limited to 40 characters, and each game can only be in the list once (ignoring upper/lower case).
 - The list is saved on the phone.
+- **👥 Players tonight** (below the list, "any" = off): the roulette only offers games whose player
+  count fits; the others are marked "Not for N players".
 - With at least 2 games checked, press **Spin** to open the wheel.
 - Tap the wheel: it spins clockwise while a marble rolls the other way along the rim,
   then bounces into a pocket. The pocket it lands in is the winner (shown below the wheel).
@@ -17,6 +19,8 @@ Android app (Kotlin + Jetpack Compose) with a start menu offering three tools:
   games with date; **+ We played a game** adds one by hand from the game list, ✕ removes an entry.
 - **Roulette skips** (in History, default 1, 0 = off): games from the last N plays are left off the wheel
   and marked "Played recently" in the game list.
+- **📊 Statistics** (tab in History): how often each game was played, when last, how often the roulette
+  picked it, and which games were never played.
 
 ## Chess Clock
 - Setup: time per player, seconds added after each move, 2–8 players with names.
@@ -32,12 +36,14 @@ Android app (Kotlin + Jetpack Compose) with a start menu offering three tools:
 - First choose the sheet type:
   - **Continuous Rows**: rows are numbered and scroll endlessly; a new empty row appears whenever the last one is used.
   - **Named Rows**: each row gets its own name (e.g. one per scoring rule). Tap a row name to rename or delete it,
-    **+ Add row** at the bottom adds one.
+    **+ Add row** at the bottom adds one. **💾 Save as template** stores the row names (e.g. "Kniffel");
+    templates appear on the sheet type screen to start a new sheet with those rows (✕ deletes a template).
 - The header (names) and the Σ row (totals) always stay visible. Totals update while typing;
   the leader gets a 👑. Anything that isn't a number (e.g. "x") is shown in red and ignored.
 - Turn the phone sideways for a landscape view (only the score sheet rotates; follows the auto-rotate setting).
 - **New game** clears all scores but keeps the players (and row names); from there **Change sheet type**
-  goes back to the type selection. Everything is saved on the phone.
+  goes back to the type selection. For a few seconds an **Undo** button brings the old sheet back.
+  Everything is saved on the phone.
 
 ## Jonathan Timer
 - **Set time** with the −/+ buttons (minutes, 10 s, 1 s). Default 00:30.

@@ -76,7 +76,8 @@ class MainActivity : ComponentActivity() {
                         val games by gamesVm.games.collectAsStateWithLifecycle()
                         val history by gamesVm.history.collectAsStateWithLifecycle()
                         val skipLast by gamesVm.skipLast.collectAsStateWithLifecycle()
-                        val candidates = remember(games, history, skipLast) { gamesVm.spinCandidates() }
+                        val playersTonight by gamesVm.playersTonight.collectAsStateWithLifecycle()
+                        val candidates = remember(games, history, skipLast, playersTonight) { gamesVm.spinCandidates() }
                         RouletteScreen(
                             games = candidates,
                             onEditGames = { screen = Screen.GAMES },

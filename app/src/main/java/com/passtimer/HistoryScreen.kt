@@ -29,6 +29,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -38,6 +39,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import android.text.format.DateUtils
 import java.text.DateFormat
 import java.util.Date
 
@@ -49,6 +51,7 @@ fun HistoryScreen(vm: GamesViewModel, onBack: () -> Unit) {
     val games by vm.games.collectAsStateWithLifecycle()
     val skipLast by vm.skipLast.collectAsStateWithLifecycle()
     var picking by remember { mutableStateOf(false) }
+    var showStats by rememberSaveable { mutableStateOf(false) }
     val dateFormat = remember { DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT) }
 
     Column(
@@ -60,6 +63,22 @@ fun HistoryScreen(vm: GamesViewModel, onBack: () -> Unit) {
     ) {
         Text("Played games", color = Color.White, fontSize = 28.sp, fontWeight = FontWeight.Bold)
         Spacer(Modifier.height(12.dp))
+
+        // History | Statistics
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .background(Color.White.copy(alpha = 0.06f), RoundedCornerShape(16.dp))
+                .padding(4.dp),
+        ) {
+            TabPill("📜 History", selected = !showStats, modifier = Modifier.weight(1f)) { showStats = false }
+            TabPill("📊 Statistics", selected = showStats, modifier = Modifier.weight(1f)) { showStats = true }
+        }
+        Spacer(Modifier.height(12.dp))
+
+        if (showStats) {
+            StatsList(history, games, Modifier.weight(1f).fillMaxWidth())
+        } else {
 
         // How many recent plays the roulette leaves out
         Row(
@@ -167,6 +186,8 @@ fun HistoryScreen(vm: GamesViewModel, onBack: () -> Unit) {
             }
         }
 
+        }
+
         Spacer(Modifier.height(12.dp))
         OutlinedButton(onClick = onBack, modifier = Modifier.fillMaxWidth().height(52.dp)) {
             Text("Back to games", color = Color.White, fontSize = 18.sp)
@@ -198,5 +219,125 @@ fun HistoryScreen(vm: GamesViewModel, onBack: () -> Unit) {
             confirmButton = {},
             dismissButton = { TextButton(onClick = { picking = false }) { Text("Cancel") } },
         )
+    }
+}
+
+@Composable
+private fun TabPill(text: String, selected: Boolean, modifier: Modifier, onClick: () -> Unit) {
+    Box(
+        modifier
+            .background(if (selected) Color(0xFF7F1D1D) else Color.Transparent, RoundedCornerShape(12.dp))
+            .clickable(onClick = onClick)
+            .padding(vertical = 10.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            text,
+            color = if (selected) Color.White else Color.White.copy(alpha = 0.6f),
+            fontSize = 16.sp,
+            fontWeight = FontWeight.Bold,
+        )
+    }
+}
+
+/** One line of the statistics: how often a game was played and when last. */
+private data class GameStat(val name: String, val plays: Int, val lastPlayed: Long, val fromRoulette: Int)
+
+@Composable
+private fun StatsList(history: List<PlayRecord>, games: List<Game>, modifier: Modifier) {
+    val stats = remember(history) {
+        history.groupBy { it.game }
+            .map { (name, plays) ->
+                GameStat(name, plays.size, plays.maxOf { it.at }, plays.count { it.fromRoulette })
+            }
+            .sortedWith(compareByDescending<GameStat> { it.plays }.thenByDescending { it.lastPlayed })
+    }
+    val neverPlayed = remember(history, games) {
+        val played = history.map { it.game }.toSet()
+        games.map { it.name }.filter { it !in played }.sortedWith(GameNameOrder)
+    }
+    val maxPlays = stats.maxOfOrNull { it.plays } ?: 1
+
+    if (stats.isEmpty()) {
+        Box(modifier) {
+            Text(
+                "No statistics yet.\nPlay a few games first.",
+                color = Color.White.copy(alpha = 0.6f),
+                textAlign = TextAlign.Center,
+                modifier = Modifier.align(Alignment.Center),
+            )
+        }
+        return
+    }
+
+    LazyColumn(modifier) {
+        item {
+            Text(
+                "${history.size} ${if (history.size == 1) "game" else "games"} played · " +
+                    "${stats.size} different · ${history.count { it.fromRoulette }} picked by the roulette",
+                color = Color.White.copy(alpha = 0.6f),
+                fontSize = 13.sp,
+                modifier = Modifier.padding(bottom = 8.dp),
+            )
+        }
+        itemsIndexed(stats, key = { _, st -> st.name }) { i, st ->
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp),
+            ) {
+                Text(
+                    "${i + 1}.",
+                    color = Color.White.copy(alpha = 0.6f),
+                    fontSize = 16.sp,
+                    fontWeight = FontWeight.Bold,
+                    textAlign = TextAlign.End,
+                    modifier = Modifier.width(36.dp).padding(end = 6.dp),
+                )
+                Column(Modifier.weight(1f)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            st.name,
+                            color = Color.White,
+                            fontSize = 17.sp,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.weight(1f),
+                        )
+                        Text("${st.plays}×", color = SkipColor, fontSize = 17.sp, fontWeight = FontWeight.Bold)
+                    }
+                    // Bar relative to the most played game
+                    Box(
+                        Modifier
+                            .padding(vertical = 4.dp)
+                            .fillMaxWidth(st.plays / maxPlays.toFloat())
+                            .height(6.dp)
+                            .background(Color(0xFFB91C1C), RoundedCornerShape(3.dp)),
+                    )
+                    Text(
+                        "Last played " + DateUtils.getRelativeTimeSpanString(
+                            st.lastPlayed, System.currentTimeMillis(), DateUtils.DAY_IN_MILLIS,
+                        ) + (if (st.fromRoulette > 0) " · 🎰 ${st.fromRoulette}×" else ""),
+                        color = Color.White.copy(alpha = 0.55f),
+                        fontSize = 13.sp,
+                    )
+                }
+            }
+            HorizontalDivider(color = Color.White.copy(alpha = 0.1f))
+        }
+        if (neverPlayed.isNotEmpty()) {
+            item {
+                Text(
+                    "Not played yet",
+                    color = Color.White,
+                    fontSize = 16.sp,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier.padding(top = 16.dp, bottom = 4.dp),
+                )
+                Text(
+                    neverPlayed.joinToString(" · "),
+                    color = Color.White.copy(alpha = 0.6f),
+                    fontSize = 14.sp,
+                )
+            }
+        }
     }
 }

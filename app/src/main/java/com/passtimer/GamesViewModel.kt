@@ -9,7 +9,31 @@ import kotlinx.coroutines.flow.asStateFlow
 import org.json.JSONArray
 import org.json.JSONObject
 
-data class Game(val id: Long, val name: String, val checked: Boolean)
+data class Game(
+    val id: Long,
+    val name: String,
+    val checked: Boolean,
+    /** Player range the game works for; null = no limit on that side. */
+    val minPlayers: Int? = null,
+    val maxPlayers: Int? = null,
+) {
+    /** Whether the game can be played with [players] people (0 = player count not set → everything fits). */
+    fun fits(players: Int): Boolean =
+        players <= 0 || ((minPlayers ?: 0) <= players && players <= (maxPlayers ?: Int.MAX_VALUE))
+
+    /** "2–4", "3+", "up to 5", or null if no range is set. */
+    val playerRange: String?
+        get() = when {
+            minPlayers != null && maxPlayers != null ->
+                if (minPlayers == maxPlayers) "$minPlayers" else "$minPlayers–$maxPlayers"
+            minPlayers != null -> "$minPlayers+"
+            maxPlayers != null -> "up to $maxPlayers"
+            else -> null
+        }
+}
+
+/** Largest player count you can pick for a game or for "players tonight". */
+const val MAX_GAME_PLAYERS = 20
 
 /** One game that was actually played: picked by the roulette or entered by hand. */
 data class PlayRecord(val id: Long, val game: String, val at: Long, val fromRoulette: Boolean)
@@ -44,6 +68,10 @@ class GamesViewModel(app: Application) : AndroidViewModel(app) {
     private val _skipLast = MutableStateFlow(prefs.getInt("skipLast", 1).coerceIn(0, MAX_SKIP))
     val skipLast: StateFlow<Int> = _skipLast.asStateFlow()
 
+    /** How many people are playing tonight; the roulette only offers games for that many (0 = not set). */
+    private val _playersTonight = MutableStateFlow(prefs.getInt("playersTonight", 0).coerceIn(0, MAX_GAME_PLAYERS))
+    val playersTonight: StateFlow<Int> = _playersTonight.asStateFlow()
+
     // ---------------- game list ----------------
 
     /** True if another game (not [exceptId]) already has this name, ignoring case and outer spaces. */
@@ -68,6 +96,18 @@ class GamesViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    /** Sets the player range of a game (null = no limit); min and max are swapped if needed. */
+    fun setPlayerRange(id: Long, min: Int?, max: Int?) {
+        val (lo, hi) = if (min != null && max != null && min > max) max to min else min to max
+        save(_games.value.map { if (it.id == id) it.copy(minPlayers = lo, maxPlayers = hi) else it })
+    }
+
+    fun adjustPlayersTonight(delta: Int) {
+        val n = (_playersTonight.value + delta).coerceIn(0, MAX_GAME_PLAYERS)
+        _playersTonight.value = n
+        prefs.edit().putInt("playersTonight", n).apply()
+    }
+
     fun toggle(id: Long) = save(_games.value.map { if (it.id == id) it.copy(checked = !it.checked) else it })
 
     /** Deletes a game together with its history entries (unless another game has the same name). */
@@ -86,10 +126,11 @@ class GamesViewModel(app: Application) : AndroidViewModel(app) {
     fun setAll(checked: Boolean, ids: Set<Long>? = null) =
         save(_games.value.map { if (ids == null || it.id in ids) it.copy(checked = checked) else it })
 
-    /** Checked games that are not being skipped because they were played recently. */
+    /** Checked games that fit tonight's player count and weren't played recently. */
     fun spinCandidates(): List<String> {
         val skipped = skippedNames(_history.value, _skipLast.value)
-        return _games.value.filter { it.checked && it.name !in skipped }.map { it.name }
+        val players = _playersTonight.value
+        return _games.value.filter { it.checked && it.name !in skipped && it.fits(players) }.map { it.name }
     }
 
     // ---------------- history ----------------
@@ -113,7 +154,10 @@ class GamesViewModel(app: Application) : AndroidViewModel(app) {
         _games.value = list
         val arr = JSONArray()
         list.forEach {
-            arr.put(JSONObject().put("id", it.id).put("name", it.name).put("checked", it.checked))
+            val o = JSONObject().put("id", it.id).put("name", it.name).put("checked", it.checked)
+            it.minPlayers?.let { v -> o.put("min", v) }
+            it.maxPlayers?.let { v -> o.put("max", v) }
+            arr.put(o)
         }
         prefs.edit().putString("list", arr.toString()).apply()
     }
@@ -124,7 +168,13 @@ class GamesViewModel(app: Application) : AndroidViewModel(app) {
             val arr = JSONArray(raw)
             (0 until arr.length()).map {
                 val o = arr.getJSONObject(it)
-                Game(o.getLong("id"), o.getString("name"), o.getBoolean("checked"))
+                Game(
+                    o.getLong("id"),
+                    o.getString("name"),
+                    o.getBoolean("checked"),
+                    minPlayers = if (o.has("min")) o.getInt("min") else null,
+                    maxPlayers = if (o.has("max")) o.getInt("max") else null,
+                )
             }
                 // Lists saved before names had to be unique: keep the first of each, checked if any was
                 .groupBy { gameKey(it.name) }

@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.AlertDialog
@@ -51,13 +52,16 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 
 @Composable
-private fun RenameGameDialog(
-    initial: String,
+private fun EditGameDialog(
+    game: Game,
     isTaken: (String) -> Boolean,
-    onSave: (String) -> Unit,
+    onSave: (name: String, min: Int?, max: Int?) -> Unit,
     onDismiss: () -> Unit,
 ) {
+    val initial = game.name
     var text by remember { mutableStateOf(TextFieldValue(initial, TextRange(initial.length))) }
+    var min by remember { mutableStateOf(game.minPlayers) }
+    var max by remember { mutableStateOf(game.maxPlayers) }
     val taken = text.text.isNotBlank() && isTaken(text.text)
     val canSave = text.text.isNotBlank() && !taken
     val focus = remember { FocusRequester() }
@@ -65,8 +69,9 @@ private fun RenameGameDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Rename game") },
+        title = { Text("Edit game") },
         text = {
+          Column {
             OutlinedTextField(
                 value = text,
                 onValueChange = { text = if (it.text.length <= MAX_GAME_NAME) it else it.copy(text = it.text.take(MAX_GAME_NAME)) },
@@ -79,15 +84,44 @@ private fun RenameGameDialog(
                     capitalization = KeyboardCapitalization.Sentences,
                     imeAction = ImeAction.Done,
                 ),
-                keyboardActions = KeyboardActions(onDone = { if (canSave) onSave(text.text) }),
+                keyboardActions = KeyboardActions(onDone = { if (canSave) onSave(text.text, min, max) }),
                 modifier = Modifier.focusRequester(focus),
             )
+            Spacer(Modifier.height(8.dp))
+            Text("Players", fontWeight = FontWeight.Bold)
+            // Empty = no limit. Going below 1 (or the minimum) clears the value again.
+            PlayerStepper("Min", min, onChange = { min = it }, lowest = 1)
+            PlayerStepper("Max", max, onChange = { max = it }, lowest = min ?: 1)
+          }
         },
         confirmButton = {
-            TextButton(onClick = { onSave(text.text) }, enabled = canSave) { Text("Save") }
+            TextButton(onClick = { onSave(text.text, min, max) }, enabled = canSave) { Text("Save") }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
     )
+}
+
+/** − value + for a player count; null is shown as "any". */
+@Composable
+private fun PlayerStepper(label: String, value: Int?, onChange: (Int?) -> Unit, lowest: Int) {
+    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+        Text(label, modifier = Modifier.weight(1f))
+        TextButton(
+            onClick = { onChange(if (value == null || value <= lowest) null else value - 1) },
+            enabled = value != null,
+        ) { Text("−", fontSize = 20.sp) }
+        Text(
+            value?.toString() ?: "any",
+            fontSize = 18.sp,
+            fontWeight = FontWeight.Bold,
+            textAlign = TextAlign.Center,
+            modifier = Modifier.width(44.dp),
+        )
+        TextButton(
+            onClick = { onChange(((value ?: (lowest - 1)) + 1).coerceIn(lowest, MAX_GAME_PLAYERS)) },
+            enabled = (value ?: 0) < MAX_GAME_PLAYERS,
+        ) { Text("+", fontSize = 20.sp) }
+    }
 }
 
 @OptIn(ExperimentalFoundationApi::class)
@@ -97,9 +131,11 @@ fun GamesScreen(vm: GamesViewModel, onConfirm: () -> Unit, onHistory: () -> Unit
     var input by rememberSaveable { mutableStateOf("") }
     val history by vm.history.collectAsStateWithLifecycle()
     val skipLast by vm.skipLast.collectAsStateWithLifecycle()
+    val playersTonight by vm.playersTonight.collectAsStateWithLifecycle()
     val skipped = skippedNames(history, skipLast)
-    val selectedCount = games.count { it.checked && it.name !in skipped }
+    val selectedCount = games.count { it.checked && it.name !in skipped && it.fits(playersTonight) }
     val skippedChecked = games.count { it.checked && it.name in skipped }
+    val wrongPlayerCount = games.count { it.checked && it.name !in skipped && !it.fits(playersTonight) }
 
     var renaming by remember { mutableStateOf<Game?>(null) }
 
@@ -136,10 +172,14 @@ fun GamesScreen(vm: GamesViewModel, onConfirm: () -> Unit, onHistory: () -> Unit
     }
 
     renaming?.let { game ->
-        RenameGameDialog(
-            initial = game.name,
+        EditGameDialog(
+            game = game,
             isTaken = { name -> games.any { it.id != game.id && gameKey(it.name) == gameKey(name) } },
-            onSave = { vm.rename(game.id, it); renaming = null },
+            onSave = { name, min, max ->
+                vm.rename(game.id, name)
+                vm.setPlayerRange(game.id, min, max)
+                renaming = null
+            },
             onDismiss = { renaming = null },
         )
     }
@@ -232,7 +272,7 @@ fun GamesScreen(vm: GamesViewModel, onConfirm: () -> Unit, onHistory: () -> Unit
                             verticalAlignment = Alignment.CenterVertically,
                             modifier = Modifier
                                 .fillMaxWidth()
-                                // Tap = check/uncheck, press and hold = rename
+                                // Tap = check/uncheck, press and hold = edit name and player count
                                 .combinedClickable(
                                     onClick = { vm.toggle(game.id) },
                                     onLongClick = { renaming = game },
@@ -241,13 +281,32 @@ fun GamesScreen(vm: GamesViewModel, onConfirm: () -> Unit, onHistory: () -> Unit
                         ) {
                             Checkbox(checked = game.checked, onCheckedChange = { vm.toggle(game.id) })
                             val isSkipped = game.name in skipped
+                            val fits = game.fits(playersTonight)
                             Column(Modifier.weight(1f)) {
-                                Text(
-                                    game.name,
-                                    color = if (game.checked && !isSkipped) Color.White
-                                    else Color.White.copy(alpha = 0.5f),
-                                    fontSize = 18.sp,
-                                )
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Text(
+                                        game.name,
+                                        color = if (game.checked && !isSkipped && fits) Color.White
+                                        else Color.White.copy(alpha = 0.5f),
+                                        fontSize = 18.sp,
+                                        modifier = Modifier.weight(1f, fill = false),
+                                    )
+                                    game.playerRange?.let {
+                                        Text(
+                                            "  👥 $it",
+                                            color = Color.White.copy(alpha = 0.55f),
+                                            fontSize = 13.sp,
+                                            maxLines = 1,
+                                        )
+                                    }
+                                }
+                                if (!fits) {
+                                    Text(
+                                        "Not for $playersTonight players",
+                                        color = Color(0xFF93C5FD),
+                                        fontSize = 12.sp,
+                                    )
+                                }
                                 if (isSkipped) {
                                     Text(
                                         "Played recently · skipped by the roulette",
@@ -270,6 +329,32 @@ fun GamesScreen(vm: GamesViewModel, onConfirm: () -> Unit, onHistory: () -> Unit
             }
         }
 
+        // How many are playing: the roulette only offers games for that many
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(top = 8.dp)
+                .background(Color.White.copy(alpha = 0.06f), RoundedCornerShape(16.dp))
+                .padding(horizontal = 12.dp),
+        ) {
+            Text("👥 Players tonight", color = Color.White, fontSize = 16.sp, modifier = Modifier.weight(1f))
+            TextButton(onClick = { vm.adjustPlayersTonight(-1) }, enabled = playersTonight > 0) {
+                Text("−", color = Color.White, fontSize = 20.sp)
+            }
+            Text(
+                if (playersTonight == 0) "any" else "$playersTonight",
+                color = Color.White,
+                fontSize = 18.sp,
+                fontWeight = FontWeight.Bold,
+                textAlign = TextAlign.Center,
+                modifier = Modifier.width(44.dp),
+            )
+            TextButton(onClick = { vm.adjustPlayersTonight(+1) }, enabled = playersTonight < MAX_GAME_PLAYERS) {
+                Text("+", color = Color.White, fontSize = 20.sp)
+            }
+        }
+
         Spacer(Modifier.height(12.dp))
         Button(
             onClick = onConfirm,
@@ -280,6 +365,7 @@ fun GamesScreen(vm: GamesViewModel, onConfirm: () -> Unit, onHistory: () -> Unit
             Text(
                 when {
                     selectedCount >= 2 -> "Spin with $selectedCount games"
+                    wrongPlayerCount > 0 -> "Need 2 games for $playersTonight players"
                     skippedChecked > 0 -> "Need 2 games that weren't played recently"
                     else -> "Select at least 2 games"
                 },
